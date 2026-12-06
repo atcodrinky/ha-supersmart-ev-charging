@@ -72,6 +72,31 @@ class CalculationTests(unittest.TestCase):
             ),
             80,
         )
+        self.assertEqual(
+            calculations.active_soc_target(
+                "idle",
+                False,
+                False,
+                args["user_target"],
+                args["vehicle_target"],
+                actual_solar_session=True,
+            ),
+            80,
+        )
+
+    def test_wallbox_solar_session_is_detected_after_reload(self) -> None:
+        self.assertTrue(
+            calculations.wallbox_reports_solar_charging("charging", "solar")
+        )
+        self.assertTrue(
+            calculations.wallbox_reports_solar_charging("CHARGING", "Solare")
+        )
+        self.assertFalse(
+            calculations.wallbox_reports_solar_charging("pause", "solar")
+        )
+        self.assertFalse(
+            calculations.wallbox_reports_solar_charging("charging", "normal")
+        )
 
     def test_scheduled_departure_can_maximize_offpeak_to_vehicle_target(self) -> None:
         self.assertEqual(

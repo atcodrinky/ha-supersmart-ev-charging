@@ -224,6 +224,12 @@ already been reached, it switches directly to Scheduled departure without
 interrupting charging. Disabling the option preserves the traditional
 off-peak user-target behavior.
 
+If Home Assistant or the integration is reloaded while the wallbox is already
+charging in Solar mode, the reported port mode now restores the internal PV
+session automatically. Active SOC target, remaining time, estimated finish,
+notifications and Live Activity therefore stay aligned with the vehicle
+target.
+
 To prevent the estimated start from moving with every load fluctuation, the
 integration uses the average household load from the last **5 minutes**. A
 worsening load moves the start earlier immediately; a later start is accepted

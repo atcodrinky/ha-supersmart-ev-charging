@@ -229,6 +229,12 @@ modalità Partenza programmata senza interrompere la ricarica. Disattivando
 l'opzione viene mantenuto il comportamento tradizionale basato sul target
 utente F3.
 
+Se Home Assistant o l'integrazione vengono ricaricati mentre la wallbox sta già
+caricando in modalità Solar, lo stato della porta viene usato per ripristinare
+automaticamente la sessione FV interna. Target SOC attivo, tempo rimanente,
+fine stimata, notifiche e Live Activity restano così allineati al target
+veicolo.
+
 Per evitare che l'orario stimato oscilli a ogni variazione dei consumi,
 l'integrazione usa la media dei carichi domestici degli ultimi **5 minuti**.
 Se i consumi peggiorano anticipa subito l'avvio; lo posticipa soltanto dopo

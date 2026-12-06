@@ -31,6 +31,7 @@ from .calculations import (
     soc_below_target,
     soc_target_reached,
     wallbox_current_from_power,
+    wallbox_reports_solar_charging,
 )
 
 from .const import (
@@ -642,15 +643,7 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
             self._refresh_departure_plan(data)
 
             # Target SOC attivo
-            target_soc = active_soc_target(
-                self.charging_mode,
-                self.force_charge,
-                self.solar_controller_active,
-                self.user_soc_target,
-                self.vehicle_soc_target,
-            )
-            if self.charging_mode == CHARGING_MODE_NIGHT:
-                target_soc = self._night_soc_target()
+            target_soc = self._active_soc_target(wb_state)
             data["target_soc_active"] = target_soc
 
             # Il target è l'ultimo limite realmente inviato alla wallbox,
@@ -886,6 +879,67 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
             departure_plan_active=self._departure_plan_is_active(),
         )
 
+    def _wallbox_reports_solar_charging(
+        self, wallbox_state: str | None = None
+    ) -> bool:
+        """Return whether the physical wallbox reports an active solar mode."""
+        state = wallbox_state or self._get_state(
+            self._wallbox_state_entity, WB_STATE_IDLE
+        )
+        mode = (
+            self._get_state(self._wallbox_mode_entity, "")
+            if self._wallbox_mode_entity
+            else ""
+        )
+        return wallbox_reports_solar_charging(state, mode)
+
+    def _active_soc_target(self, wallbox_state: str | None = None) -> float:
+        """Return the target from internal state and the actual wallbox mode."""
+        actual_solar_session = self._wallbox_reports_solar_charging(
+            wallbox_state
+        )
+        if actual_solar_session:
+            return self.vehicle_soc_target
+        if self.charging_mode == CHARGING_MODE_NIGHT:
+            return self._night_soc_target()
+        target = active_soc_target(
+            self.charging_mode,
+            self.force_charge,
+            self.solar_controller_active,
+            self.user_soc_target,
+            self.vehicle_soc_target,
+            actual_solar_session=actual_solar_session,
+        )
+        return target
+
+    def _reconcile_solar_session_from_wallbox(self, wallbox_state: str) -> bool:
+        """Recover a solar session that survived an integration reload."""
+        if not self._wallbox_reports_solar_charging(wallbox_state):
+            return False
+        if (
+            self.master_stop
+            or self.force_charge
+            or self.charging_mode
+            in (
+                CHARGING_MODE_FORCE,
+                CHARGING_MODE_DEPARTURE,
+                CHARGING_MODE_MASTER_STOP,
+            )
+        ):
+            return False
+        if (
+            self.solar_controller_active
+            and self.charging_mode == CHARGING_MODE_PV_SURPLUS
+        ):
+            return False
+        _LOGGER.info(
+            "[SuperSmart] Wallbox già in Solar: ripristino sessione FV interna"
+        )
+        self.solar_controller_active = True
+        self.charging_mode = CHARGING_MODE_PV_SURPLUS
+        self._reset_pv_counters()
+        return True
+
     # ── Loop principale di decisione ───────────────────────────────────────────
     async def async_update_charging_logic(
         self,
@@ -980,6 +1034,14 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
                 self._reset_pv_counters()
                 self.async_update_listeners()
             return
+
+        # La wallbox può continuare autonomamente una sessione Solar durante
+        # un riavvio o il reload dell'integrazione. Riallinea lo stato interno
+        # prima di calcolare target, stime e modulazione.
+        if self._reconcile_solar_session_from_wallbox(wb_state):
+            data["charging_mode"] = self.charging_mode
+            data["solar_controller_active"] = self.solar_controller_active
+            self.async_update_listeners()
 
         # Gli ingressi elettrici e wallbox restano sempre indispensabili per
         # modulare in sicurezza. Il SOC può invece essere facoltativo quando
@@ -1477,15 +1539,7 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
         """Allinea target e stime anche dopo un cambio modalità interno."""
         if not self.data:
             return
-        target_soc = active_soc_target(
-            self.charging_mode,
-            self.force_charge,
-            self.solar_controller_active,
-            self.user_soc_target,
-            self.vehicle_soc_target,
-        )
-        if self.charging_mode == CHARGING_MODE_NIGHT:
-            target_soc = self._night_soc_target()
+        target_soc = self._active_soc_target()
         self.data["target_soc_active"] = target_soc
         if not self.data.get("vehicle_soc_valid", False):
             self.data["remaining_minutes"] = None

@@ -51,15 +51,28 @@ def active_soc_target(
     solar_controller_active: bool,
     user_target: float,
     vehicle_target: float,
+    actual_solar_session: bool = False,
 ) -> float:
     """Return the target used by the active charging strategy."""
     if (
         force_charge
         or solar_controller_active
+        or actual_solar_session
         or charging_mode in ("force", "pv_surplus", "scheduled_departure")
     ):
         return vehicle_target
     return user_target
+
+
+def wallbox_reports_solar_charging(
+    wallbox_state: str,
+    wallbox_mode: str,
+) -> bool:
+    """Return whether the wallbox itself reports an active solar session."""
+    return (
+        wallbox_state.strip().lower() == "charging"
+        and wallbox_mode.strip().lower() in ("solar", "solare")
+    )
 
 
 def charging_time_minutes(
