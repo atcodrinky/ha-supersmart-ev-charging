@@ -149,6 +149,19 @@ class CalculationTests(unittest.TestCase):
         self.assertFalse(calculations.soc_target_reached(100, False, 80))
         self.assertTrue(calculations.soc_target_reached(80, True, 80))
 
+    def test_departure_modulates_after_load_spike(self) -> None:
+        # 9.2 kWh in four usable hours at 230 V needs 10 A.
+        for available, expected in ((24, 10), (8, 8), (24, 10), (5, 0)):
+            with self.subTest(available=available):
+                self.assertEqual(
+                    calculations.departure_current(9.2, 14400, 230, available, 6),
+                    expected,
+                )
+        self.assertEqual(calculations.departure_current(9.2, 7200, 230, 24, 6), 20)
+        self.assertEqual(calculations.departure_current(9.2, 0, 230, 24, 6), 24)
+        self.assertEqual(calculations.departure_current(1, 14400, 230, 24, 6), 6)
+        self.assertEqual(calculations.departure_current(None, 3600, 230, 24, 6), 24)
+
     def test_scheduled_departure_calculates_latest_safe_start(self) -> None:
         now = datetime(2026, 11, 20, 18, 0, tzinfo=timezone.utc)
         departure = datetime(2026, 11, 21, 6, 0, tzinfo=timezone.utc)

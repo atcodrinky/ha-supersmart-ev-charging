@@ -18,6 +18,7 @@ from .const import (
     CONF_INITIAL_VEHICLE_SOC_TARGET,
     CONF_ALLOW_CHARGING_WITHOUT_SOC,
     CONF_DEPARTURE_ENABLED,
+    CONF_DEPARTURE_RESET_ON_UNPLUG,
     CONF_DEPARTURE_MAXIMIZE_OFFPEAK,
     CONF_DEPARTURE_SAFETY_MARGIN_MIN,
     CONF_DEPARTURE_CHARGING_EFFICIENCY,
@@ -342,6 +343,7 @@ class SuperSmartEvChargingConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 vol.Required(CONF_INITIAL_VEHICLE_SOC_TARGET,   default=DEFAULT_VEHICLE_SOC_TARGET):  vol.All(vol.Coerce(int), vol.Range(min=20, max=100)),
                 vol.Required(CONF_ALLOW_CHARGING_WITHOUT_SOC,   default=False): bool,
                 vol.Required(CONF_DEPARTURE_ENABLED,            default=False): bool,
+                vol.Required(CONF_DEPARTURE_RESET_ON_UNPLUG, default=False): bool,
                 vol.Required(
                     CONF_DEPARTURE_MAXIMIZE_OFFPEAK,
                     default=DEFAULT_DEPARTURE_MAXIMIZE_OFFPEAK,
@@ -848,6 +850,10 @@ class SuperSmartEvChargingOptionsFlow(config_entries.OptionsFlow):
                 vol.Required(
                     CONF_DEPARTURE_ENABLED,
                     default=enabled_default,
+                ): selector.BooleanSelector(),
+                vol.Required(
+                    CONF_DEPARTURE_RESET_ON_UNPLUG,
+                    default=d.get(CONF_DEPARTURE_RESET_ON_UNPLUG, False),
                 ): selector.BooleanSelector(),
                 vol.Required(
                     CONF_DEPARTURE_MAXIMIZE_OFFPEAK,

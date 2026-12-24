@@ -232,11 +232,19 @@ target.
 
 To prevent the estimated start from moving with every load fluctuation, the
 integration uses the average household load from the last **5 minutes**. A
-worsening load moves the start earlier immediately; a later start is accepted
-only after **5 minutes** of stable improvement. Once scheduled charging has
-started, the session remains active until the target is reached. Changing the
-deadline, disabling the mode or using Master Stop releases the session lock and
-forces a new evaluation.
+later start requires **5 minutes** of stable improvement. During **Charging for
+departure**, current follows the remaining energy and time until the deadline
+minus the safety margin. Instantaneous household headroom takes priority.
+Charging pauses below 6 A and resumes when at least 7 A are available.
+At the 6 A minimum, charging may finish early. Earlier off-peak charging
+uses the night power limit.
+
+Enable the optional unplug reset in **Options → Scheduled departure** (off by
+default). When the wallbox changes from connected to `idle` with an enabled
+plan and a deadline, the integration clears the deadline and draft, disables
+the plan and resets the vehicle target to 80% even if it was lower. If a vehicle limit
+entity is configured and readable, it also requests the change from the car
+while still unplugged. Confirming a new draft enables the next plan.
 
 After a Home Assistant restart, temporarily unavailable SOC data no longer
 starts a waiting plan immediately: the integration retains the last estimated

@@ -17,6 +17,7 @@
           "initial_vehicle_soc_target": "Target SOC veicolo – usato per SURPLUS FV e FORZA (%)",
           "allow_charging_without_soc": "Consenti la ricarica quando il SOC non è disponibile",
           "departure_enabled": "Abilita Partenza programmata",
+          "departure_reset_on_unplug": "Allo scollegamento annulla il piano abilitato e riporta il target veicolo all’80%",
           "departure_maximize_offpeak": "Massimizza F3 fino al target veicolo con Partenza programmata",
           "departure_safety_margin_min": "Margine di sicurezza (minuti)",
           "departure_charging_efficiency": "Rendimento di ricarica stimato (%)",
@@ -162,6 +163,7 @@
         "description": "Imposta come calcolare l'ultimo orario utile. Data e ora si regolano dall'entità Auto pronta entro; lo switch abilita il piano.",
         "data": {
           "departure_enabled": "Abilita Partenza programmata",
+          "departure_reset_on_unplug": "Allo scollegamento annulla il piano abilitato e riporta il target veicolo all’80%",
           "departure_maximize_offpeak": "Massimizza F3 fino al target veicolo",
           "departure_safety_margin_min": "Margine di sicurezza (minuti)",
           "departure_charging_efficiency": "Rendimento di ricarica stimato (%)",

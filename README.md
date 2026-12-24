@@ -237,11 +237,20 @@ veicolo.
 
 Per evitare che l'orario stimato oscilli a ogni variazione dei consumi,
 l'integrazione usa la media dei carichi domestici degli ultimi **5 minuti**.
-Se i consumi peggiorano anticipa subito l'avvio; lo posticipa soltanto dopo
-**5 minuti** di condizioni migliori stabili. Quando la ricarica programmata è
-iniziata, la sessione resta attiva fino al target. Una nuova scadenza, la
-disattivazione della modalità o Master Stop annullano invece il blocco della
-sessione e forzano una nuova valutazione.
+Un avvio più tardivo richiede **5 minuti** di condizioni migliori stabili.
+In modalità **Ricarica per la partenza**, la corrente viene ricalcolata in base
+all'energia mancante e al tempo fino alla scadenza meno il margine di sicurezza.
+Il limite istantaneo della casa ha priorità. Sotto 6 A la ricarica si sospende
+e riparte con almeno 7 A disponibili. A 6 A può terminare in anticipo.
+La ricarica F3 anticipata segue il suo limite notturno.
+
+In **Opzioni → Partenza programmata** puoi attivare il reset allo scollegamento
+(predefinito disattivato). Quando la wallbox passa da collegata a `idle` con
+un piano abilitato e una scadenza impostata, vengono cancellate scadenza e
+bozza e spento lo switch del piano. Il target veicolo torna all'80% anche
+se prima era inferiore. Con un'entità limite configurata, l'integrazione richiede la
+modifica anche all'auto se il limite è leggibile e l'auto è ancora scollegata.
+La conferma di una nuova bozza riattiva il piano.
 
 Dopo un riavvio di Home Assistant, un SOC temporaneamente non disponibile non
 fa partire immediatamente un piano ancora in attesa: l'integrazione conserva

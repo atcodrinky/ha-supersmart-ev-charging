@@ -17,6 +17,7 @@
           "initial_vehicle_soc_target": "Vehicle SOC target – used for PV SURPLUS & FORCE (%)",
           "allow_charging_without_soc": "Allow charging when SOC is unavailable",
           "departure_enabled": "Enable Scheduled departure",
+          "departure_reset_on_unplug": "On unplug, cancel the enabled plan and reset the vehicle target to 80%",
           "departure_maximize_offpeak": "Maximize off-peak charging to the vehicle target with Scheduled departure",
           "departure_safety_margin_min": "Safety margin (minutes)",
           "departure_charging_efficiency": "Estimated charging efficiency (%)",
@@ -162,6 +163,7 @@
         "description": "Configure the latest safe start calculation. Set the deadline with the Ready by entity and enable the plan with its switch.",
         "data": {
           "departure_enabled": "Enable Scheduled departure",
+          "departure_reset_on_unplug": "On unplug, cancel the enabled plan and reset the vehicle target to 80%",
           "departure_maximize_offpeak": "Maximize off-peak charging to the vehicle target",
           "departure_safety_margin_min": "Safety margin (minutes)",
           "departure_charging_efficiency": "Estimated charging efficiency (%)",

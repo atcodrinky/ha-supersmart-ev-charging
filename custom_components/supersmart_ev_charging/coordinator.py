@@ -24,6 +24,7 @@ from .calculations import (
     night_charge_should_stop,
     pv_current_values,
     scheduled_departure_plan,
+    departure_current,
     scheduled_departure_should_override,
     departure_draft_is_valid,
     departure_aware_night_target,
@@ -105,6 +106,7 @@ from .const import (
     CONF_INITIAL_VEHICLE_SOC_TARGET,
     CONF_ALLOW_CHARGING_WITHOUT_SOC,
     CONF_DEPARTURE_ENABLED,
+    CONF_DEPARTURE_RESET_ON_UNPLUG,
     CONF_DEPARTURE_MAXIMIZE_OFFPEAK,
     CONF_DEPARTURE_SAFETY_MARGIN_MIN,
     CONF_DEPARTURE_CHARGING_EFFICIENCY,
@@ -360,6 +362,7 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
             d.get(CONF_ALLOW_CHARGING_WITHOUT_SOC, False)
         )
         self.scheduled_departure_enabled: bool = bool(d.get(CONF_DEPARTURE_ENABLED, False))
+        self._departure_reset_on_unplug = bool(d.get(CONF_DEPARTURE_RESET_ON_UNPLUG, False))
         self._departure_maximize_offpeak = bool(
             d.get(
                 CONF_DEPARTURE_MAXIMIZE_OFFPEAK,
@@ -696,6 +699,7 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
         status = DEPARTURE_STATUS_NOT_SCHEDULED
         start = projected_end = None
         raw_start = None
+        required_kwh = None
         required_minutes = delay_minutes = None
         override = False
         risk_reason = None
@@ -762,6 +766,7 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
                 safety_margin_minutes=self._departure_margin_min,
             )
             raw_start = plan.scheduled_start
+            required_kwh = plan.required_energy_kwh
             previous_start = self._departure_stabilized_start
             previous_later_since = self._departure_later_candidate_since
             stabilized = stabilize_departure_start(
@@ -795,6 +800,21 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
                 scheduled_start=start,
                 active_session=active_session,
             )
+            if override and not self.force_charge and not self.master_stop:
+                # Project the modulated session, not a hypothetical full-power run.
+                planned_a = self._departure_current(data, now, required_kwh)
+                if planned_a > 0:
+                    required_minutes = required_kwh * 60000 / (
+                        planned_a * data.get("wallbox_voltage_v", 230.0)
+                    )
+                    projected_end = datetime.fromtimestamp(
+                        now.timestamp() + required_minutes * 60, tz=now.tzinfo
+                    )
+                    delay_minutes = max(
+                        0.0, (projected_end.timestamp() - self.departure_time.timestamp()) / 60
+                    )
+                else:
+                    projected_end = required_minutes = None
             if not connected:
                 status = DEPARTURE_STATUS_DISCONNECTED
                 if start is not None and now >= start:
@@ -819,15 +839,29 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
             "scheduled_start_raw": raw_start,
             "departure_projected_end": projected_end,
             "departure_required_minutes": required_minutes,
+            "departure_required_kwh": required_kwh,
             "departure_delay_minutes": delay_minutes,
             "departure_override_required": override,
             "departure_risk_reason": risk_reason,
         })
 
+    def _departure_current(
+        self, data: dict[str, Any], now: datetime, required_kwh: float | None
+    ) -> float:
+        """Limit the deadline request by instantaneous household headroom."""
+        return departure_current(
+            required_kwh,
+            self.departure_time.timestamp() - now.timestamp()
+            - 60 * self._departure_margin_min,
+            data.get("wallbox_voltage_v", 230.0),
+            self._contratto_balanced_current(data, use_night_limit=False),
+            DEFAULT_MIN_CHARGE_CURRENT_A,
+        )
+
     def _departure_planning_house_load(
         self, data: dict[str, Any], now: datetime
     ) -> float:
-        """Return a conservative 5-minute house-load average."""
+        """Smooth planning only. The wallbox still uses instantaneous limits."""
         current = max(0.0, float(data.get("house_power_w", 0.0)))
         cutoff = now - timedelta(minutes=DEPARTURE_LOAD_AVERAGE_MINUTES)
         while (
@@ -841,16 +875,16 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
             and (now - self._departure_house_load_samples[-1][0]).total_seconds()
             < 20
         ):
-            self._departure_house_load_samples[-1] = (now, current)
+            self._departure_house_load_samples[-1] = (
+                self._departure_house_load_samples[-1][0], current
+            )
         else:
             self._departure_house_load_samples.append((now, current))
 
         average = sum(
             sample for _, sample in self._departure_house_load_samples
         ) / len(self._departure_house_load_samples)
-        # A new load spike must move the start earlier immediately; a lower
-        # instantaneous load is accepted only through the rolling average.
-        return max(current, average)
+        return average
 
     def _reset_departure_planning_state(
         self, *, clear_samples: bool = False
@@ -1139,22 +1173,41 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
         # ── 4. PARTENZA PROGRAMMATA ─────────────────────────────────────────
         # All'ultimo istante utile supera FV/F3, ma continua a rispettare
         # Master Stop, target dell'auto e bilanciamento del carico domestico.
-        if data.get("departure_override_required", False):
+        if (
+            data.get("departure_override_required", False)
+            and self._departure_plan_is_active()
+            and self.departure_time == data.get("departure_time")
+        ):
             amp_contratto = self._contratto_balanced_current(
                 data, use_night_limit=False
             )
+            target_a = self._departure_current(data, now, data.get("departure_required_kwh"))
+            if target_a < DEFAULT_MIN_CHARGE_CURRENT_A:
+                if wb_state == WB_STATE_CHARGING:
+                    await self._set_mode(self._payload_pause)
+                    await self._revoke()
+                    self.last_stop_reason = STOP_REASON_LOW_POWER
+                    self.charging_mode = CHARGING_MODE_IDLE
+                    self.solar_controller_active = False
+                    self.async_update_listeners()
+                return
+            if wb_state in WB_STATES_READY and amp_contratto < DEFAULT_PV_START_CURRENT_A:
+                return
             self.solar_controller_active = False
             if self._departure_active_deadline != self.departure_time:
                 self._departure_active_deadline = self.departure_time
                 self._schedule_save()
             if self.charging_mode != CHARGING_MODE_DEPARTURE:
                 await self._set_mode(self._payload_normal)
-                if wb_state in WB_STATES_READY and amp_contratto >= 7:
-                    await self._send_limit(6.0)
+                if wb_state in WB_STATES_READY:
+                    await self._send_limit(DEFAULT_MIN_CHARGE_CURRENT_A)
                     await self._authorize()
                 self.charging_mode = CHARGING_MODE_DEPARTURE
-            if wb_state == WB_STATE_CHARGING and amp_contratto >= 6:
-                await self._send_limit_if_changed(amp_contratto)
+            if wb_state == WB_STATE_CHARGING:
+                if target_a < self.last_limit_sent_a:
+                    await self._send_limit(target_a)
+                else:
+                    await self._send_limit_if_changed(target_a)
             self.async_update_listeners()
             return
 
@@ -1762,10 +1815,32 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
             self._departure_risk_notified = True
 
     # ── Eventi, sync target e notifiche ──────────────────────────────────────
+    def _cancel_departure_on_unplug(self) -> None:
+        """Discard the current plan only on an explicit unplug transition."""
+        self.scheduled_departure_enabled = False
+        self.departure_time = self.departure_time_draft = None
+        self.departure_consumed = False
+        self._reset_departure_planning_state(clear_samples=True)
+        self._departure_risk_reason = None
+        self._departure_risk_since = None
+        self._departure_risk_notified = False
+        self._refresh_departure_plan(self.data if self.data is not None else {})
+        self.vehicle_soc_target = float(DEFAULT_VEHICLE_SOC_TARGET)
+        if self._charge_limit_entity:
+            self._queue_vehicle_limit_sync(self.vehicle_soc_target, unplug_reset=True)
+        self.async_update_listeners()
+
     def schedule_state_change(self, entity_id: str, old_state: str, new_state: str) -> None:
         """Debounce degli eventi HA senza cancellare una decisione già in corso."""
         if entity_id == self._wallbox_state_entity and old_state != new_state:
             if new_state == WB_STATE_IDLE:
+                if (
+                    self._departure_reset_on_unplug
+                    and self.scheduled_departure_enabled
+                    and self.departure_time is not None
+                    and (old_state == WB_STATE_CHARGING or old_state in WB_STATES_READY)
+                ):
+                    self._cancel_departure_on_unplug()
                 reset_target = min(
                     self._default_user_soc_target, self.vehicle_soc_target
                 )
@@ -1835,26 +1910,37 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
             self.user_soc_target = value
 
         if self._charge_limit_entity:
-            if (
-                self._vehicle_limit_sync_task
-                and not self._vehicle_limit_sync_task.done()
-            ):
-                self._vehicle_limit_sync_task.cancel()
-            self._vehicle_limit_sync_pending = True
-            self._vehicle_limit_requested_value = value
-            self._vehicle_limit_sync_task = self.hass.async_create_task(
-                self._delayed_vehicle_soc_target_sync(value)
-            )
+            self._queue_vehicle_limit_sync(value)
 
         self.async_update_listeners()
         self.hass.async_create_task(self.async_update_charging_logic())
 
-    async def _delayed_vehicle_soc_target_sync(self, value: float) -> None:
+    def _queue_vehicle_limit_sync(self, value: float, *, unplug_reset: bool = False) -> None:
+        if self._vehicle_limit_sync_task and not self._vehicle_limit_sync_task.done():
+            self._vehicle_limit_sync_task.cancel()
+        self._vehicle_limit_sync_pending = True
+        self._vehicle_limit_requested_value = value
+        self._vehicle_limit_sync_task = self.hass.async_create_task(
+            self._delayed_vehicle_soc_target_sync(value, unplug_reset=unplug_reset)
+        )
+
+    async def _delayed_vehicle_soc_target_sync(
+        self, value: float, *, unplug_reset: bool = False
+    ) -> None:
         """Send only the latest HA target after the 3-second activation delay."""
         task = asyncio.current_task()
         try:
             await asyncio.sleep(3)
-            current = self._get_float(self._charge_limit_entity, value)
+            if unplug_reset:
+                current, valid = self._get_valid_float(self._charge_limit_entity)
+                if (
+                    self._get_state(self._wallbox_state_entity) != WB_STATE_IDLE
+                    or self.departure_time is not None
+                    or not valid
+                ):
+                    return
+            else:
+                current = self._get_float(self._charge_limit_entity, value)
             if current == value:
                 return
             domain = self._charge_limit_entity.split(".", 1)[0]

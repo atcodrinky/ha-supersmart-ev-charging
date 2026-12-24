@@ -155,6 +155,24 @@ def scheduled_departure_plan(
     )
 
 
+def departure_current(
+    required_kwh: float | None,
+    seconds_left: float,
+    voltage: float,
+    available_a: float,
+    minimum_a: float,
+) -> float:
+    """Spread remaining AC energy over the usable window, within load limits."""
+    if available_a < minimum_a:
+        return 0.0
+    if seconds_left <= 0 or required_kwh is None:
+        return available_a
+    if required_kwh <= 0:
+        return 0.0
+    requested = required_kwh * 3_600_000 / (seconds_left * clamp_voltage(voltage))
+    return min(available_a, max(minimum_a, round(requested, 1)))
+
+
 def scheduled_departure_should_override(
     *,
     vehicle_connected: bool,
