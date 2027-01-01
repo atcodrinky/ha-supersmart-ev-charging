@@ -1364,11 +1364,13 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
                 return
 
         # ── 7. GESTIONE CARICHI NOTTURNA – modulazione in F3 ──────────────────
-        # Condizioni: F3 + notte + solar_active=OFF + charging + SOC < target F3 effettivo
+        # L'alba impedisce nuovi avvii F3, ma una sessione già in corso
+        # deve ancora rispettare il limite notturno e il target effettivo.
+        night_session = self.charging_mode == CHARGING_MODE_NIGHT
         if (self.night_charging_enabled
                 and self._tariff_enabled
                 and is_offpeak
-                and sun_below
+                and (sun_below or night_session)
                 and not self.solar_controller_active
                 and wb_state == WB_STATE_CHARGING
                 and below_night_target):
@@ -1414,16 +1416,17 @@ class SuperSmartEvChargingCoordinator(DataUpdateCoordinator):
                 self._night_below_since = None
                 self._pv_below_stop_cycles = 0
 
-        # ── 8. GESTIONE SOC F3 – stop al target effettivo in notte senza FV ─
+        # Una sessione di rete F3 termina anche con surplus: il normale
+        # avvio FV da pausa gestirà la nuova sessione in modalità solare.
         if (self.night_charging_enabled
                 and self._tariff_enabled
                 and is_offpeak
-                and sun_below
+                and (night_session or (sun_below and amp_fv < 6))
+                and not self.solar_controller_active
                 and not self.force_charge
                 and soc_target_reached(
                     vehicle_soc, soc_valid, night_soc_target
                 )
-                and amp_fv < 6
                 and wb_state == WB_STATE_CHARGING):
             _LOGGER.info(
                 "[SuperSmart] F3: SOC %.0f%% ≥ target effettivo %.0f%% – stop ricarica notturna",

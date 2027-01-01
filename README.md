@@ -489,6 +489,12 @@ acceso tra una sessione e l'altra. Quando la fascia passa da F3 a F1/F2,
 l'integrazione termina invece la sola sessione notturna, revoca
 l'autorizzazione e registra **Fascia F3 terminata** come motivo dell'arresto.
 
+In F3, una sessione notturna già avviata continua a rispettare il limite di
+potenza notturno e il target F3 effettivo anche dopo l'alba. Al raggiungimento
+del target si ferma. Se il surplus FV è sufficiente, può ripartire in modalità
+solare verso il target veicolo. L'avvio di una nuova sessione F3 richiede il
+sole sotto l'orizzonte.
+
 ### Bilanciamento e calcolo FV
 
 In Forza Ricarica e di notte, la corrente disponibile deriva dalla potenza

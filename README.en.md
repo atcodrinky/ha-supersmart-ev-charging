@@ -481,6 +481,11 @@ on between sessions. When the tariff changes from F3 to F1/F2, the integration
 ends only the current night session, revokes authorization, and records
 **Off-peak period ended** as the stop reason.
 
+While the off-peak tariff is active, an existing night session keeps its night
+power limit and effective off-peak SOC target after sunrise. It stops at that
+target. Sufficient PV surplus can then start a solar session towards the
+vehicle target. New night sessions require the sun to be below the horizon.
+
 ### Load balancing and PV calculation
 
 In Force Charge and off-peak modes, available current is derived from the

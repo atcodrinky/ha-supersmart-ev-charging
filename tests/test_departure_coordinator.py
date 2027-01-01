@@ -137,14 +137,15 @@ class DepartureTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(load, 700)
         self.assertGreater(load, 400)
 
-    async def test_house_load_and_resume(self):
+    def charging_coordinator(self):
         a = make()
         a.last_update_success = True
         a.async_refresh = m.AsyncMock()
         a._publish_energy_data = m.AsyncMock()
         a._handle_departure_risk_notification = m.AsyncMock()
         a._reconcile_solar_session_from_wallbox = m.Mock(return_value=False)
-        a._night_soc_target = m.Mock(return_value=50)
+        a._departure_maximize_offpeak = True
+        a._delay = m.AsyncMock()
         a.allow_charging_without_soc = False
         a.charging_mode = c.CHARGING_MODE_DEPARTURE
         a.last_limit_sent_a = 25
@@ -157,6 +158,75 @@ class DepartureTests(unittest.IsolatedAsyncioTestCase):
             wallbox_voltage_v=230, wallbox_power_w=2300, wallbox_state='charging',
             critical_inputs_valid=True,
         )
+        return a
+
+    async def test_night_charge_after_sunrise(self):
+        for soc, surplus in ((50, 0), (52, 1.3), (52, 6.5), (52, 9)):
+            with self.subTest(soc=soc, surplus=surplus):
+                a = self.charging_coordinator()
+                a.departure_consumed = True
+                a.charging_mode = c.CHARGING_MODE_NIGHT
+                a.solar_controller_active = False
+                a.night_charging_enabled = a._tariff_enabled = True
+                a.data.update(
+                    vehicle_soc=soc, sun_below_horizon=False, is_offpeak=True,
+                    amp_fv_surplus=surplus, amp_fv_target=surplus + 10,
+                )
+                await a._async_update_charging_logic(now)
+                a._set_mode.assert_awaited_once_with(a._payload_pause)
+                a._revoke.assert_awaited_once()
+                self.assertEqual(a.last_stop_reason, c.STOP_REASON_USER_TARGET)
+                self.assertEqual(a.charging_mode, c.CHARGING_MODE_IDLE)
+                self.assertTrue(a.night_charging_enabled)
+                a.data.update(wallbox_state='pause', amp_fv_target=1)
+                await a._async_update_charging_logic(now)
+                a._authorize.assert_not_awaited()
+                if surplus >= c.DEFAULT_PV_START_CURRENT_A:
+                    a._payload_solar = "solar"
+                    a.data.update(amp_fv_target=surplus, amp_fv_surplus=surplus)
+                    await a._async_update_charging_logic(now, a._wallbox_state_entity)
+                    a._set_mode.assert_awaited_with("solar")
+                    a._authorize.assert_awaited_once()
+                    self.assertEqual(a.charging_mode, c.CHARGING_MODE_PV_SURPLUS)
+
+    async def test_night_limit_after_sunrise_until_effective_target(self):
+        for consumed, soc in ((True, 49), (False, 52)):
+            a = self.charging_coordinator()
+            a.departure_consumed = consumed
+            a.vehicle_soc_target = 80
+            a.departure_time = now + timedelta(hours=12)
+            a._departure_active_deadline = None
+            a._departure_stabilized_start = None
+            a.charging_mode = c.CHARGING_MODE_NIGHT
+            a.solar_controller_active = False
+            a.night_charging_enabled = a._tariff_enabled = True
+            a.night_power_limit_w = 2760
+            a.data.update(
+                vehicle_soc=soc, sun_below_horizon=False, is_offpeak=True,
+                total_power_w=2760, house_power_w=460,
+            )
+            await a._async_update_charging_logic(now)
+            self.assertEqual(a.charging_mode, c.CHARGING_MODE_NIGHT)
+            a._send_limit_if_changed.assert_awaited_once_with(10)
+            a._revoke.assert_not_awaited()
+
+    async def test_no_new_daytime_night_session_below_target(self):
+        a = self.charging_coordinator()
+        a.departure_consumed = True
+        a.charging_mode = c.CHARGING_MODE_IDLE
+        a.solar_controller_active = False
+        a.night_charging_enabled = a._tariff_enabled = True
+        a.data.update(
+            vehicle_soc=45, sun_below_horizon=False, is_offpeak=True,
+            wallbox_state='waiting', wallbox_power_w=0, total_power_w=400,
+        )
+        await a._async_update_charging_logic(now)
+        a._authorize.assert_not_awaited()
+        a._set_mode.assert_not_awaited()
+        self.assertEqual(a.charging_mode, c.CHARGING_MODE_IDLE)
+
+    async def test_house_load_and_resume(self):
+        a = self.charging_coordinator()
         for watts in [400, 3860, 400, 4800]:
             a.data.update(total_power_w=watts + 2300, house_power_w=watts)
             await a._async_update_charging_logic(now)
